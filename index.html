@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>One Pilot Document Locker</title>
+    <!-- Libraries -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        body { background-color: #f3f4f6; font-family: 'Segoe UI', sans-serif; }
+        .glass { background: white; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        .fade-in { animation: fadeIn 0.5s ease-in; }
+        @keyframes fadeIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+        /* Popups Animation */
+        .pop-in { animation: popIn 0.3s cubic-bezier(0.68, -0.55, 0.27, 1.55); }
+        @keyframes popIn { 0% { opacity: 0; transform: scale(0.5); } 100% { opacity: 1; transform: scale(1); } }
+
+        #toast { visibility: hidden; min-width: 250px; background-color: #333; color: #fff; text-align: center; border-radius: 8px; padding: 16px; position: fixed; z-index: 100; left: 50%; bottom: 30px; transform: translateX(-50%); box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        #toast.show { visibility: visible; animation: fadein 0.5s, fadeout 0.5s 2.5s; }
+        @keyframes fadein { from {bottom: 0; opacity: 0;} to {bottom: 30px; opacity: 1;} }
+        @keyframes fadeout { from {bottom: 30px; opacity: 1;} to {bottom: 0; opacity: 0;} }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- GENERATOR UI -->
+    <div class="glass w-full max-w-lg p-8 relative overflow-hidden">
+        <div class="absolute top-0 left-0 w-full h-1.5 bg-blue-600"></div>
+        
+        <h1 class="text-2xl font-bold text-gray-800">(One Pilot) Document Locker</h1>
+        <p class="text-gray-500 text-sm mb-6">Create Secure Vault</p>
+
+        <!-- File Input -->
+        <div class="mb-4 border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:bg-gray-50 relative cursor-pointer">
+            <input type="file" id="fileInput" multiple class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" onchange="processFiles()">
+            <i class="fas fa-cloud-upload-alt text-3xl text-blue-400 mb-2"></i>
+            <p id="fileLabel" class="text-sm text-gray-500">Click to select files</p>
+        </div>
+
+        <!-- Password -->
+        <div class="mb-4">
+            <input type="password" id="passwordInput" placeholder="Set Password" onkeyup="if(event.key === 'Enter') createLocker()" class="w-full p-3 border border-gray-300 rounded focus:border-blue-500 outline-none transition">
+        </div>
+
+        <!-- Recovery Code -->
+        <div class="bg-yellow-50 border border-yellow-200 p-3 rounded mb-4">
+            <p class="text-[10px] font-bold text-yellow-800 uppercase mb-1">Recovery Code</p>
+            <div class="flex gap-2">
+                <input type="text" id="recKey" readonly class="bg-white border border-yellow-300 text-sm font-mono text-gray-700 w-full px-2 py-1 rounded">
+                <button onclick="copyCode()" class="text-yellow-600 px-3 hover:text-yellow-800"><i class="fas fa-copy"></i></button>
+            </div>
+        </div>
+
+        <!-- Filename -->
+        <div class="mb-6">
+            <input type="text" id="fileNameInput" placeholder="Output Filename" onkeyup="if(event.key === 'Enter') createLocker()" class="w-full p-3 border border-gray-300 rounded focus:border-blue-500 outline-none transition">
+        </div>
+
+        <button onclick="createLocker()" class="w-full bg-gray-900 text-white font-bold py-3 rounded hover:bg-black transition flex justify-center items-center gap-2">
+            <i class="fas fa-download"></i> Download Locker
+        </button>
+    </div>
+
+    <!-- CUSTOM ALERT MODAL -->
+    <div id="customAlert" class="fixed inset-0 z-[60] flex items-center justify-center hidden">
+        <div class="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity" onclick="closeAlert()"></div>
+        <div class="bg-white rounded-2xl p-6 shadow-2xl relative z-10 w-80 text-center pop-in">
+            <div id="alertIconBg" class="w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-4 text-3xl transition-colors">
+                <i id="alertIcon" class="fas"></i>
+            </div>
+            <h3 id="alertTitle" class="text-xl font-bold text-gray-800 mb-2">Title</h3>
+            <p id="alertMsg" class="text-gray-500 text-sm mb-6">Message</p>
+            <button id="alertBtn" onclick="closeAlert()" class="w-full bg-gray-900 text-white font-bold py-2 rounded-lg hover:bg-black transition">OK</button>
+        </div>
+    </div>
+
+    <script>
+        let fileList = [];
+        window.onload = genKey;
+
+        function genKey() {
+            document.getElementById('recKey').value = "REC-" + Math.random().toString(36).substr(2, 9).toUpperCase();
+        }
+
+        function copyCode() {
+            document.getElementById("recKey").select();
+            document.execCommand("copy");
+            showAlert('Success', 'Recovery Code Copied!', 'success');
+        }
+
+        function showAlert(title, msg, type) {
+            const modal = document.getElementById('customAlert');
+            const iconBg = document.getElementById('alertIconBg');
+            const icon = document.getElementById('alertIcon');
+            const btn = document.getElementById('alertBtn');
+            
+            document.getElementById('alertTitle').innerText = title;
+            document.getElementById('alertMsg').innerText = msg;
+            
+            iconBg.className = "w-16 h-16 mx-auto rounded-full flex items-center justify-center mb-4 text-3xl transition-colors";
+            
+            if (type === 'error') {
+                iconBg.classList.add('bg-red-100', 'text-red-600');
+                icon.className = "fas fa-exclamation-triangle";
+            } else {
+                iconBg.classList.add('bg-green-100', 'text-green-600');
+                icon.className = "fas fa-check";
+            }
+            
+            modal.classList.remove('hidden');
+            setTimeout(() => btn.focus(), 100);
+        }
+
+        function closeAlert() {
+            document.getElementById('customAlert').classList.add('hidden');
+        }
+
+        document.addEventListener('keydown', function(event) {
+            if (event.key === "Enter") {
+                if (!document.getElementById('customAlert').classList.contains('hidden')) {
+                    closeAlert();
+                }
+            }
+            if (event.key === "Escape") {
+                closeAlert();
+                if(document.getElementById('namePrompt')) document.getElementById('namePrompt').classList.add('hidden');
+                if(document.getElementById('modal')) document.getElementById('modal').classList.add('hidden');
+            }
+        });
+
+        function processFiles() {
+            const input = document.getElementById('fileInput');
+            if(input.files.length > 0) {
+                const promises = Array.from(input.files).map(file => new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => resolve({
+                        name: file.name, type: file.type, size: (file.size/1024).toFixed(1) + " KB", data: e.target.result
+                    });
+                    reader.readAsDataURL(file);
+                }));
+                Promise.all(promises).then(res => {
+                    fileList = fileList.concat(res);
+                    document.getElementById('fileLabel').innerText = `${fileList.length} Files Selected`;
+                    document.getElementById('fileLabel').classList.add('text-blue-600', 'font-bold');
+                });
+            }
+        }
+
+        function createLocker() {
+            const pass = document.getElementById('passwordInput').value;
+            const rec = document.getElementById('recKey').value;
+            let fileName = document.getElementById('fileNameInput').value.trim();
+
+            if(!pass) { showAlert("Missing Info", "Please set a password!", "error"); return; }
+            if(fileList.length === 0) { showAlert("Missing Info", "Please select at least one file!", "error"); return; }
+            if(!fileName) { showAlert("Missing Info", "Please enter a filename!", "error"); return; }
+
+            const btn = document.querySelector('button[onclick="createLocker()"]');
+            btn.innerHTML = 'Processing...';
+
+            setTimeout(() => {
+                const masterKey = CryptoJS.lib.WordArray.random(32).toString();
+                const encryptedData = CryptoJS.AES.encrypt(JSON.stringify(fileList), masterKey).toString();
+                const keyPass = CryptoJS.AES.encrypt(masterKey, pass).toString();
+                const keyRec = CryptoJS.AES.encrypt(masterKey, rec).toString();
+
+                const finalHTML = template(encryptedData, keyPass, keyRec);
+                
+                const blob = new Blob([finalHTML], {type: "text/html"});
+                const link = document.createElement("a");
+                link.href = URL.createObjectURL(blob);
+                if(!fileName.toLowerCase().endsWith('.html')) fileName += '.html';
+                link.download = fileName;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                btn.innerHTML = '<i class="fas fa-download"></i> Download Locker';
+            }, 500);
+        }
+
+        // TEMPLATE WITH BOTH ATTRACTIVE POPUPS (Mobile PDF & Generic)
+        const template = (data, kPass, kRec) => `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Secure Vault</title>
+    <script src="https://cdn.tailwindcss.com"><\/script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"><\/script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"><\/script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { background: #f8fafc; font-family: sans-serif; }
+        .fade-in { animation: fadeIn 0.5s ease-in; }
+        @keyframes fadeIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+        .pop-in { animation: popIn 0.3s cubic-bezier(0.68, -0.55, 0.27, 1.55); }
+        @keyframes popIn { 0% { opacity: 0; transform: scale(0.5); } 100% { opacity: 1; transform: scale(1); } }
+        #toast { visibility: hidden; min-width: 250px; background-color: #333; color: #fff; text-align: center; border-radius: 8px; padding: 16px; position: fixed; z-index: 100; left: 50%; bottom: 30px; transform: translateX(-50%); box-shadow: 0 5px 15px rgba(0,0,0,0.3); }
+        #toast.show { visibility: visible; animation: fadein 0.5s, fadeout 0.5s 2.5s; }
+        @keyframes fadein { from {bottom: 0; opacity: 0;} to {bottom: 30px; opacity: 1;} }
+        @keyframes fadeout { from {bottom: 30px; opacity: 1;} to {bottom: 0; opacity: 0;} }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <div id="login-screen" class="min-h-screen flex items-center justify-center p-4">
+        <div class="bg-white p-8 rounded-xl shadow-xl w-full max-w-md text-center">
+            <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full mx-auto flex items-center justify-center text-2xl mb-4">
+                <i class="fas fa-lock"></i>
+            </div>
+            <h2 class="text-2xl font-bold mb-1">Locked File</h2>
+            <p class="text-sm text-gray-500 mb-6">Enter password to view content</p>
+            <div class="space-y-3">
+                <input type="password" id="passIn" placeholder="Password" onkeyup="if(event.key === 'Enter') unlock('pass')" class="w-full px-4 py-3 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500 outline-none">
+                <button onclick="unlock('pass')" class="w-full bg-blue-600 text-white font-bold py-3 rounded hover:bg-blue-700 transition">Unlock</button>
+            </div>
+            <p onclick="document.getElementById('rec-box').classList.toggle('hidden')" class="text-xs text-gray-400 mt-4 cursor-pointer hover:text-blue-600">Forgot Password?</p>
+            <div id="rec-box" class="hidden mt-4 pt-4 border-t border-gray-100">
+                <input type="text" id="recIn" placeholder="Recovery Code" onkeyup="if(event.key === 'Enter') unlock('rec')" class="w-full px-3 py-2 border border-yellow-300 bg-yellow-50 rounded text-sm mb-2">
+                <button onclick="unlock('rec')" class="w-full bg-gray-800 text-white text-sm py-2 rounded">Recover</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="dashboard" class="hidden min-h-screen flex flex-col">
+        <div class="bg-white border-b border-gray-200 px-6 py-4 flex flex-col md:flex-row justify-between items-center sticky top-0 z-10 shadow-sm gap-4">
+            <div class="flex items-center gap-2">
+                <h1 class="font-bold text-xl text-gray-800"><i class="fas fa-vault text-blue-500 mr-2"></i>My Locker</h1>
+                <span id="file-count" class="text-xs bg-gray-100 px-2 py-1 rounded text-gray-500">0 Items</span>
+            </div>
+            <div class="relative w-full md:w-64">
+                <input type="text" id="searchInput" autocomplete="off" onkeyup="filterFiles()" placeholder="Search files..." class="w-full pl-8 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:border-blue-500 outline-none">
+                <i class="fas fa-search absolute left-3 top-2.5 text-gray-400 text-xs"></i>
+            </div>
+            <div class="flex gap-2">
+                <input type="file" id="addFileInput" multiple class="hidden" onchange="addNewFile(this)">
+                <button onclick="document.getElementById('addFileInput').click()" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded text-sm font-medium shadow"><i class="fas fa-plus"></i> Add</button>
+                <button onclick="showNamePrompt()" class="bg-purple-600 hover:bg-purple-700 text-white px-3 py-2 rounded text-sm font-medium shadow"><i class="fas fa-save"></i> Save Updates</button>
+                <button onclick="downloadAll()" class="bg-green-600 hover:bg-green-700 text-white px-3 py-2 rounded text-sm font-medium shadow"><i class="fas fa-file-archive"></i> Zip</button>
+            </div>
+        </div>
+        <div id="grid" class="p-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6"></div>
+        <div id="no-res" class="hidden text-center text-gray-400 mt-10">No files found</div>
+    </div>
+
+    <div id="modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-4xl h-[80vh] flex flex-col relative overflow-hidden">
+            <div class="p-4 border-b flex justify-between items-center bg-gray-50">
+                <h3 id="modal-title" class="font-bold truncate pr-4">Preview</h3>
+                <button onclick="document.getElementById('modal').classList.add('hidden')" class="text-gray-500 hover:text-red-500 text-xl"><i class="fas fa-times"></i></button>
+            </div>
+            <div id="modal-content" class="flex-1 overflow-auto bg-gray-100 p-4 flex items-center justify-center"></div>
+        </div>
+    </div>
+
+    <div id="customAlert" class="fixed inset-0 z-[60] flex items-center justify-center hidden">
+        <div class="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity" onclick="closeAlert()"></div>
+        <div class="bg-white rounded-2xl p-6 shadow-2xl relative z-10 w-80 text-center pop-in">
+            <div class="w-16 h-16 mx-auto rounded-full bg-red-100 text-red-600 flex items-center justify-center mb-4 text-3xl"><i class="fas fa-exclamation-triangle"></i></div>
+            <h3 id="alertTitle" class="text-xl font-bold text-gray-800 mb-2">Error</h3>
+            <p id="alertMsg" class="text-gray-500 text-sm mb-6">Message</p>
+            <button id="alertBtn" onclick="closeAlert()" class="w-full bg-gray-900 text-white font-bold py-2 rounded-lg hover:bg-black transition">OK</button>
+        </div>
+    </div>
+
+    <div id="namePrompt" class="fixed inset-0 z-[60] flex items-center justify-center hidden">
+        <div class="absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity" onclick="closePrompt()"></div>
+        <div class="bg-white rounded-2xl p-6 shadow-2xl relative z-10 w-80 text-center pop-in">
+            <div class="w-16 h-16 mx-auto rounded-full bg-purple-100 text-purple-600 flex items-center justify-center mb-4 text-3xl"><i class="fas fa-file-signature"></i></div>
+            <h3 class="text-xl font-bold text-gray-800 mb-2">Save Updates</h3>
+            <p class="text-gray-500 text-sm mb-4">Enter a name for your new file:</p>
+            <input type="text" id="promptInput" class="w-full border border-gray-300 rounded-lg p-3 mb-4 focus:border-purple-500 outline-none text-center" placeholder="e.g. MyLocker_v2" autocomplete="off" onkeyup="if(event.key === 'Enter') saveUpdatesConfirm()">
+            <div class="flex gap-2">
+                <button onclick="closePrompt()" class="flex-1 bg-gray-200 text-gray-700 font-bold py-2 rounded-lg hover:bg-gray-300 transition">Cancel</button>
+                <button onclick="saveUpdatesConfirm()" class="flex-1 bg-purple-600 text-white font-bold py-2 rounded-lg hover:bg-purple-700 transition">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast">Message</div>
+
+    <script>
+        const D_ENC = "${data}";
+        const K_PASS = "${kPass}";
+        const K_REC = "${kRec}";
+        
+        let ALL_FILES = [];
+        let MASTER_KEY = "";
+
+        window.onload = function() {
+            if(document.getElementById('passIn')) { document.getElementById('passIn').focus(); }
+        };
+
+        document.addEventListener('keydown', function(event) {
+            if (event.key === "Enter") {
+                if (!document.getElementById('customAlert').classList.contains('hidden')) { closeAlert(); }
+            }
+            if (event.key === "Escape") {
+                closeAlert();
+                closePrompt();
+                document.getElementById('modal').classList.add('hidden');
+            }
+        });
+
+        function showAlert(title, msg) {
+            document.getElementById('alertTitle').innerText = title;
+            document.getElementById('alertMsg').innerText = msg;
+            document.getElementById('customAlert').classList.remove('hidden');
+            setTimeout(() => document.getElementById('alertBtn').focus(), 100);
+        }
+        function closeAlert() { document.getElementById('customAlert').classList.add('hidden'); }
+
+        function showNamePrompt() {
+            document.getElementById('promptInput').value = "Locker_Updated";
+            document.getElementById('namePrompt').classList.remove('hidden');
+            setTimeout(() => document.getElementById('promptInput').focus(), 100);
+        }
+        function closePrompt() { document.getElementById('namePrompt').classList.add('hidden'); }
+
+        function unlock(method) {
+            let pass = (method === 'pass') ? document.getElementById('passIn').value : document.getElementById('recIn').value;
+            let keyCipher = (method === 'pass') ? K_PASS : K_REC;
+
+            try {
+                const mkBytes = CryptoJS.AES.decrypt(keyCipher, pass);
+                const mk = mkBytes.toString(CryptoJS.enc.Utf8);
+                if(!mk) throw "Fail";
+                MASTER_KEY = mk;
+                const dBytes = CryptoJS.AES.decrypt(D_ENC, mk);
+                const dStr = dBytes.toString(CryptoJS.enc.Utf8);
+                if(!dStr) throw "Fail";
+                ALL_FILES = JSON.parse(dStr);
+                renderDashboard(ALL_FILES);
+                document.getElementById('login-screen').classList.add('hidden');
+                document.getElementById('dashboard').classList.remove('hidden');
+            } catch(e) {
+                showAlert("Access Denied", "Wrong Password or Recovery Code!");
+            }
+        }
+
+        function filterFiles() {
+            const query = document.getElementById('searchInput').value.toLowerCase();
+            const filtered = ALL_FILES.filter(f => f.name.toLowerCase().includes(query));
+            renderDashboard(filtered);
+        }
+
+        function addNewFile(input) {
+            if(input.files.length > 0) {
+                const promises = Array.from(input.files).map(file => {
+                    return new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.onload = (e) => resolve({
+                            name: file.name, type: file.type, size: (file.size/1024).toFixed(1) + " KB", data: e.target.result
+                        });
+                        reader.readAsDataURL(file);
+                    });
+                });
+                Promise.all(promises).then(res => {
+                    ALL_FILES = ALL_FILES.concat(res);
+                    filterFiles();
+                    input.value = ""; 
+                    showToast("File Added. Click 'Save Updates' to secure.");
+                });
+            }
+        }
+
+        function saveUpdatesConfirm() {
+            let fileName = document.getElementById('promptInput').value;
+            if (fileName.trim() === "") fileName = "Locker_Updated";
+            if (!fileName.toLowerCase().endsWith(".html")) fileName += ".html";
+            closePrompt();
+            const btn = document.querySelector('button[onclick="showNamePrompt()"]');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+
+            setTimeout(() => {
+                btn.innerHTML = originalText;
+                const newEncryptedData = CryptoJS.AES.encrypt(JSON.stringify(ALL_FILES), MASTER_KEY).toString();
+                let html = document.documentElement.outerHTML;
+                html = html.replace('id="login-screen" class="min-h-screen flex items-center justify-center p-4 hidden"', 'id="login-screen" class="min-h-screen flex items-center justify-center p-4"');
+                html = html.replace('id="dashboard" class="min-h-screen flex flex-col"', 'id="dashboard" class="hidden min-h-screen flex flex-col"');
+                const regex = /const D_ENC = ".*";/;
+                html = html.replace(regex, 'const D_ENC = "' + newEncryptedData + '";');
+                const blob = new Blob([html], {type: "text/html"});
+                const link = document.createElement("a");
+                link.href = URL.createObjectURL(blob);
+                link.download = fileName;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                showToast("New Locker Saved Successfully!");
+            }, 500);
+        }
+
+        function renderDashboard(files) {
+            const grid = document.getElementById('grid');
+            grid.innerHTML = "";
+            document.getElementById('file-count').innerText = files.length + " Items";
+            if(files.length === 0) { document.getElementById('no-res').classList.remove('hidden'); return; }
+            document.getElementById('no-res').classList.add('hidden');
+            files.forEach((f) => {
+                const idx = ALL_FILES.indexOf(f);
+                let icon = "fa-file"; let color = "text-gray-400";
+                if(f.type.includes('image')) { icon = "fa-file-image"; color = "text-purple-500"; }
+                else if(f.type.includes('pdf')) { icon = "fa-file-pdf"; color = "text-red-500"; }
+                else if(f.type.includes('text')) { icon = "fa-file-alt"; color = "text-blue-500"; }
+                const div = document.createElement('div');
+                div.className = "bg-white rounded-lg p-4 shadow-sm border border-gray-100 flex flex-col hover:shadow-md transition";
+                div.innerHTML = \`
+                    <div class="flex items-center gap-3 mb-4 flex-1">
+                        <div class="w-10 h-10 bg-gray-50 rounded-full flex items-center justify-center \${color} text-xl flex-shrink-0"><i class="fas \${icon}"></i></div>
+                        <div class="overflow-hidden w-full"><h4 class="font-bold text-sm text-gray-700 truncate">\${f.name}</h4><p class="text-xs text-gray-400">\${f.size}</p></div>
+                    </div>
+                    <div class="flex justify-between border-t pt-3">
+                        <button onclick="preview(\${idx})" class="text-gray-400 hover:text-blue-600"><i class="fas fa-eye"></i></button>
+                        <a href="\${f.data}" download="\${f.name}" class="text-gray-400 hover:text-green-600"><i class="fas fa-download"></i></a>
+                        <button onclick="delFile(\${idx})" class="text-gray-400 hover:text-red-500"><i class="fas fa-trash"></i></button>
+                    </div>
+                \`;
+                grid.appendChild(div);
+            });
+        }
+
+        function preview(idx) {
+            const f = ALL_FILES[idx];
+            const content = document.getElementById('modal-content');
+            document.getElementById('modal-title').innerText = f.name;
+            document.getElementById('modal').classList.remove('hidden');
+            content.innerHTML = "";
+            const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+            
+            if(f.type.startsWith('image/')) {
+                content.innerHTML = \`<img src="\${f.data}" class="max-w-full max-h-full rounded shadow">\`;
+            } else if(f.type === 'application/pdf') {
+                if(isMobile) {
+                    content.innerHTML = \`
+                        <div class="flex flex-col items-center justify-center h-full text-center p-6">
+                            <i class="fas fa-file-pdf text-6xl text-red-500 mb-4"></i>
+                            <h3 class="text-xl font-bold text-gray-700 mb-2">PDF Preview</h3>
+                            <p class="text-gray-500 text-sm mb-6">Mobile browsers cannot securely display PDFs inside the locker.</p>
+                            <a href="\${f.data}" download="\${f.name}" class="bg-blue-600 text-white px-6 py-2 rounded-lg shadow hover:bg-blue-700 transition"><i class="fas fa-download mr-2"></i>Download to View</a>
+                        </div>
+                    \`;
+                } else {
+                    content.innerHTML = \`<iframe src="\${f.data}" class="w-full h-full rounded border-none"></iframe>\`;
+                }
+            } else if(f.type.startsWith('text/')) {
+                content.innerHTML = \`<pre class="text-xs bg-white p-4 rounded shadow overflow-auto w-full h-full">\${atob(f.data.split(',')[1])}</pre>\`;
+            } else {
+                // --- NEW ATTRACTIVE POPUP FOR DOCUMENTS/UNKNOWN FILES ---
+                content.innerHTML = \`
+                    <div class="flex flex-col items-center justify-center h-full text-center p-6">
+                        <i class="fas fa-file-circle-question text-6xl text-gray-400 mb-4"></i>
+                        <h3 class="text-xl font-bold text-gray-700 mb-2">Preview Not Supported</h3>
+                        <p class="text-gray-500 text-sm mb-6">This file format cannot be displayed directly inside the locker.</p>
+                        <a href="\${f.data}" download="\${f.name}" class="bg-gray-800 text-white px-6 py-2 rounded-lg shadow hover:bg-black transition">
+                            <i class="fas fa-download mr-2"></i>Download File
+                        </a>
+                    </div>
+                \`;
+            }
+        }
+
+        function delFile(idx) {
+            if(confirm("Delete this file? (Remember to Save Updates)")) {
+                ALL_FILES.splice(idx, 1);
+                filterFiles();
+            }
+        }
+
+        function downloadAll() {
+            const zip = new JSZip();
+            ALL_FILES.forEach(f => {
+                zip.file(f.name, f.data.split(',')[1], {base64: true});
+            });
+            zip.generateAsync({type:"blob"}).then(c => {
+                const a = document.createElement("a"); a.href = URL.createObjectURL(c); a.download = "Files.zip"; a.click();
+            });
+        }
+
+        function showToast(msg) {
+            const x = document.getElementById("toast");
+            x.innerText = msg; x.className = "show";
+            setTimeout(function(){ x.className = x.className.replace("show", ""); }, 3000);
+        }
+    <\/script>
+</body>
+</html>`;
+    </script>
+</body>
+</html>
